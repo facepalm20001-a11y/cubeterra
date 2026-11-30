@@ -394,6 +394,8 @@ kbd{display:inline-block;min-width:22px;padding:1px 6px;text-align:center;border
         <li><kbd>E</kbd>Inventory</li>
         <li><kbd>R</kbd>Eat best food</li><li><kbd>Q</kbd>Drop held item</li>
         <li><kbd>F</kbd>Toggle flight (Creative)</li>
+        <li><kbd>Z</kbd>Sit down or stand up</li>
+        <li><kbd>C</kbd>Look at a pet and press C to make it sit</li>
         <li><kbd>M</kbd>Sound on or off</li>
         <li><kbd>F5</kbd>Third-person view</li>
         <li><kbd>F3</kbd>Debug info</li>
@@ -3210,6 +3212,7 @@ window.addEventListener('keydown',function(e){
   keys[e.code]=true;
   if(e.repeat)return;
   if(e.code==='Space'){var n=performance.now();if(n-lastSpace<280)toggleFly();lastSpace=n;}
+  else if(e.code==='KeyZ'){toggleSit();}
   else if(e.code==='KeyC'){if(!riding&&mobTarget&&mobTarget.K.pet)petInteract(mobTarget);}
   else if(e.code==='KeyF'){if(riding)dismountWyrm(false);else toggleFly();}
   else if(e.code==='KeyE'||e.code==='KeyI')openInv('inv');
@@ -3394,7 +3397,13 @@ function growUp(m){
   toast((nm||'Your Wyrmling')+' has grown into a Teen Wyrm! Right-click to ride, or look at it and press C to make it sit',5000);
 }
 /* ---- riding ---- */
-var riding=null;
+var riding=null,sitting=false,sitE=0,avE=0;
+function toggleSit(){
+  if(riding||state!=='play')return;
+  if(sitting){sitting=false;return;}
+  if(!player.onGround||player.inWater||player.fly){toast('You can only sit on solid ground',1600);return;}
+  sitting=true;player.vx=player.vz=0;toast('Sitting. Press Z, move or jump to stand',1800);
+}
 function mountWyrm(m){
   if(riding)return;riding=m;m.ridden=true;m.sit=false;
   player.vx=player.vy=player.vz=0;falling=false;
@@ -3516,6 +3525,7 @@ function pick(){
 function hurt(n,cause,kx,kz,force,src){
   if(mode!=='survival'||state==='dead'||n<=0)return;
   if(!force&&invuln>0)return;
+  sitting=false;
   if(!force&&blocking&&src&&inFront(src.x,src.z)){
     wearShield(Math.max(1,Math.ceil(n/2)));invuln=0.35;
     if(kx!==undefined){player.vx+=kx*0.25;player.vz+=kz*0.25;}
@@ -5505,7 +5515,10 @@ function cutLoop(now){
   if(cut.t>=CUTLEN){cutFinish();return;}
   cutDraw(cut.t);
 }
-function startDomainCutscene(){
+function startDomainCutscene(spectator){
+  if(cut.on)return;
+  cut.spec=!!spectator;
+  if(!spectator&&NET.on)netSend({t:'cutscene'});
   /* both bosses are consumed by the scene */
   for(var i=mobs.length-1;i>=0;i--)if(mobs[i].K.boss||mobs[i].K.crystal||mobs[i].K.storm)removeMob(i);
   cut.use3d=true;try{WAR.build();}catch(e){cut.use3d=false;if(window.console)console.error('war3d build failed',e);}Snd.cutMusic(true,function(){return cut.t;});cut.on=true;cut.t=0;cut.ev=0;cut.last=performance.now();cutSize();cutEl.hidden=false;setState('cut');
@@ -5514,6 +5527,7 @@ function startDomainCutscene(){
 }
 function cutFinish(){
   if(!cut.on)return;cut.on=false;cutEl.hidden=true;Snd.cutMusic(false);
+  if(cut.spec){endDone=true;cut.spec=false;if(noLock||touchOn)setState('play');else setState('pause');toast('You watched the Void Wyrm and the Decay Hurricane destroy each other.',6000);return;}
   endDone=true;var px=player.x,py=player.y+1,pz=player.z;
   dropItem(189,1,px,py,pz);dropItem(141,6,px,py,pz);dropItem(142,3,px,py,pz);dropItem(167,3,px,py,pz);dropItem(191,1,px,py,pz);
   burst(px,py+1,pz,[0.8,0.55,1],60,8);
@@ -6303,6 +6317,8 @@ function frame(now){
     var sprintOk=!(mode==='survival'&&hunger<=3);
     var tj=window.tJ||{f:0,s:0,jump:false,down:false,run:false};
     var inp={f:Math.max(-1,Math.min(1,(keys.KeyW?1:0)-(keys.KeyS?1:0)+tj.f)),s:Math.max(-1,Math.min(1,(keys.KeyD?1:0)-(keys.KeyA?1:0)+tj.s)),yaw:yaw,jump:!!keys.Space||tj.jump,down:shift||tj.down,sprint:(shift||tj.run)&&!player.fly&&sprintOk};
+    if(sitting){if(inp.f||inp.s||inp.jump||!player.onGround||player.inWater||riding)sitting=false;else{inp.f=0;inp.s=0;inp.sprint=false;inp.down=false;}}
+    if(riding)sitting=false;
     var vyB=player.vy,x0=player.x,z0=player.z;
     if(world.chunks.has((Math.floor(player.x)>>4)+','+(Math.floor(player.z)>>4))){
       if(riding)rideStep(dt,inp);else{var rest=dt;while(rest>1e-4){var st=Math.min(rest,1/60);stepPlayer(world,player,inp,st);rest-=st;}}
@@ -6339,7 +6355,8 @@ function frame(now){
   if(state==='play'||state==='inv'){updateDrops(state==='play'?dt:0);}
   updateParticles(state==='inv'?0:dt);
   updateStreaming(state==='play'?5:12);
-  camera.position.set(player.x,player.y+1.62,player.z);camera.rotation.set(pitch,yaw,0);
+  sitE+=((sitting?1:0)-sitE)*Math.min(1,dt*9);
+  camera.position.set(player.x,player.y+1.62-0.72*sitE,player.z);camera.rotation.set(pitch,yaw,0);
   var cpp=Math.cos(pitch),dx=-Math.sin(yaw)*cpp,dy=Math.sin(pitch),dz=-Math.cos(yaw)*cpp;
   target=raycast(world,camera.position.x,camera.position.y,camera.position.z,dx,dy,dz,6);
   mobTarget=null;
@@ -6475,7 +6492,12 @@ window.viewTick=function(dt){
   var spd=Math.hypot(player.vx,player.vz);
   selfAv.g.visible=viewMode>0;
   if(viewMode>0){
-    selfAv.g.position.set(player.x,player.y,player.z);selfAv.g.rotation.y=yaw;selfAv.head.rotation.x=pitch;animAv(selfAv,spd,dt,swingT);
+    avE+=(((sitting||riding)?1:0)-avE)*Math.min(1,dt*9);
+    selfAv.g.position.set(player.x,player.y-0.52*avE,player.z);selfAv.g.rotation.y=yaw;selfAv.head.rotation.x=pitch;animAv(selfAv,spd*(1-avE),dt,swingT);
+    if(avE>0.01){var ra=riding?0.5:0;selfAv.legL.rotation.x+=(1.5-selfAv.legL.rotation.x)*avE;selfAv.legR.rotation.x+=(1.5-selfAv.legR.rotation.x)*avE;
+      selfAv.legL.rotation.z=-0.12*avE-ra*avE;selfAv.legR.rotation.z=0.12*avE+ra*avE;
+      selfAv.armL.rotation.x+=((riding?1.1:0.8)-selfAv.armL.rotation.x)*avE;if(!(swingT<1))selfAv.armR.rotation.x+=((riding?1.1:0.8)-selfAv.armR.rotation.x)*avE;}
+    else{selfAv.legL.rotation.z=0;selfAv.legR.rotation.z=0;}
     var cp=camera.position,sg=viewMode===1?-1:1,dx=-Math.sin(yaw)*Math.cos(pitch)*sg,dy=Math.sin(pitch)*sg,dz=-Math.cos(yaw)*Math.cos(pitch)*sg,dist=4;
     var hit=raycast(world,cp.x,cp.y,cp.z,dx,dy,dz,dist+0.3);
     if(hit){var hd=Math.hypot(hit.x+0.5-cp.x,hit.y+0.5-cp.y,hit.z+0.5-cp.z);dist=Math.max(0.6,Math.min(dist,hd-0.7));}
@@ -6675,6 +6697,7 @@ function onNet(m,from){
     var r2=remoteFor(m.from,m);r2.sk=m.skin;r2.name=m.name||r2.name;if(r2.av){killAvatar(r2.av);r2.av=null;}mpList();
   }else if(m.t==='chat'){if(typeof m.msg==='string')chatAdd(String(m.name||'Player').slice(0,24),m.msg.slice(0,140));}
   else if(m.t==='blk'){applyBlk(m.d,m.x,m.y,m.z,m.b);}
+  else if(m.t==='cutscene'){if(curDim==='end'&&!cut.on&&state!=='dead'&&state!=='start')startDomainCutscene(true);}
   else if(m.t==='bye'){dropRemote(m.from);}
   if(NET.role==='host'&&m.t!=='host'&&m.t!=='join'){netSend(m,from);}
 }
@@ -7643,7 +7666,7 @@ function useBucket(st){
 /* test hook: lets automated checks read and drive the game state */
 window.__ct={
   get:function(){return{mode:mode,hp:hp,hunger:hunger,air:air,kills:kills,mobs:mobs.length,slots:slots,sel:sel,state:state,night:sunElev<0,p:player,world:world,yaw:yaw,pitch:pitch,noLock:noLock,target:target,drops:drops.length,day:day,projs:projs.length,cursor:cursor,craftResult:craftResult};},
-  dim:function(){return curDim;},setEndDone:function(v){endDone=!!v;},spawnEgg:function(){spawnWyrmEgg();},buildWyrmling:buildWyrmling,petToggle:function(m){petInteract(m);},hatchState:function(){return state;},openAnvil:function(){openAnvil();},buildTeen:buildTeenWyrm,ride:{mount:function(m){mountWyrm(m);},dismount:function(f){return dismountWyrm(f);},step:function(dt,f,sd,j,d){rideStep(dt,{f:f,s:sd,jump:j,down:d});},on:function(){return riding;},look:function(y,p){yaw=y;pitch=p;}},toolGeo:function(id){return toolGeo(id);},setState:function(v){setState(v);},petRight:function(m){mobTarget=m;rightAct(false);},selSlot:function(i){sel=i;},slotsRef:function(){return slots;},goDim:goDim,useNetherPortal:useNetherPortal,useEndGate:useEndGate,buildPortal:buildPortal,tryLightPortal:tryLightPortal,updatePortal:updatePortal,endDone:function(){return endDone;},spawnEndBoss:spawnEndBoss,kinds:KINDS,addMob:addMob,doSave:doSave,tick:function(n){for(var i=0;i<n;i++){updateMobs(1/30);updateProjectiles(1/30);}},  setMode:setMode,exitStorm:exitStorm,hurt:hurt,setTime:function(t){timeOfDay=t;},setHunger:function(v){hunger=v;},setHp:function(v){hp=v;},
+  dim:function(){return curDim;},setEndDone:function(v){endDone=!!v;},spawnEgg:function(){spawnWyrmEgg();},buildWyrmling:buildWyrmling,petToggle:function(m){petInteract(m);},hatchState:function(){return state;},openAnvil:function(){openAnvil();},cutscene:function(){startDomainCutscene();},cutInfo:function(){return [cut.on,!!cut.spec,state,curDim];},cutEnd:function(){cutFinish();},sit:function(){toggleSit();},sitInfo:function(){return [sitting,sitE,avE];},buildTeen:buildTeenWyrm,ride:{mount:function(m){mountWyrm(m);},dismount:function(f){return dismountWyrm(f);},step:function(dt,f,sd,j,d){rideStep(dt,{f:f,s:sd,jump:j,down:d});},on:function(){return riding;},look:function(y,p){yaw=y;pitch=p;}},toolGeo:function(id){return toolGeo(id);},setState:function(v){setState(v);},petRight:function(m){mobTarget=m;rightAct(false);},selSlot:function(i){sel=i;},slotsRef:function(){return slots;},goDim:goDim,useNetherPortal:useNetherPortal,useEndGate:useEndGate,buildPortal:buildPortal,tryLightPortal:tryLightPortal,updatePortal:updatePortal,endDone:function(){return endDone;},spawnEndBoss:spawnEndBoss,kinds:KINDS,addMob:addMob,doSave:doSave,tick:function(n){for(var i=0;i<n;i++){updateMobs(1/30);updateProjectiles(1/30);}},  setMode:setMode,exitStorm:exitStorm,hurt:hurt,setTime:function(t){timeOfDay=t;},setHunger:function(v){hunger=v;},setHp:function(v){hp=v;},
   icon:function(id){return iconFor(id);},unequip:function(){unequipArmor();},avParts:function(){return selfAv?selfAv.nb:null;},remoteParts:function(){var o=[];for(var k in NET.remotes){var r=NET.remotes[k];o.push(r.av?[r.arm,r.av.nb]:[r.arm,null]);}return o;},hurtMe:function(n,cause){hurt(n,cause||'test',0,0,false);},armorOf:function(){return armor;},equip:function(i){sel=i;equipArmor();},fireBow:function(ch){fireArrow(ch);},throwPearl:function(){throwPearl(slots[sel]);},pearlN:function(){return pearls.length;},tickPearls:function(n){for(var i=0;i<n;i++)updatePearls(1/30);},eyeCompass:function(){eyeCompass();},eyeN:function(){return eyes.length;},runCmd:function(l){runCommand(l);},cutStart:function(){startDomainCutscene();},warDraw:function(t){cutSize();WAR.draw(t,cutCv,renderer);},warBad:function(){return WAR.bad();},warW:function(t){return WAR.W(t);},warCam:function(v){WAR.setCam(v);},warImp:function(t){cutSize();var im=cImpMode(t);if(im){WAR.draw(Math.max(0,im.src),cutCv,renderer,true);warImpact(im);return im.mode;}WAR.draw(t,cutCv,renderer);return 0;},impf:function(){return IMPF.length;},warScene:function(){return WAR.scene();},cutDraw:function(t){cut.on=true;cutSize();cutDraw(t,true);cut.on=false;},cutFinish:cutFinish,tickEyes:function(n){for(var i=0;i<n;i++)updateEyes(1/30);},arrowN:function(){return arrows.length;},arrowInfo:function(){return arrows.map(function(q){return[q.x,q.y,q.z,q.vx,q.vy,q.vz,DEF[world.get(Math.floor(q.x),Math.floor(q.y),Math.floor(q.z))].solid];});},setAim:function(y,p){yaw=y;pitch=p;},tickArrows:function(dt){updateArrows(dt);},pvpHit:function(id){var r=NET.remotes[id];attackPlayer(r);},hp:function(){return hp;},
   give:function(id,n){var l=addTo(slots,id,n);updateHotbar();refreshHand();return l;},
   count:invCount,eatBest:eatBest,
